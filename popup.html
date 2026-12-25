@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>H5P Helper</title>
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup-header">
+        <h1>H5P Helper</h1>
+        <p class="hint">Откройте страницу с тестом H5P и нажмите кнопку.</p>
+      </header>
+      <div class="actions">
+        <button id="extract" class="primary" type="button">Показать ответы H5P</button>
+        <button id="autofill" class="primary" type="button">Проставить ответы</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <script type="module" src="/src/popup/main.ts"></script>
+  </body>
+</html>

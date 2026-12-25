@@ -1,0 +1,31 @@
+{
+  "name": "moodle-answers-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "H5P Helper — браузерное расширение для работы с H5P-заданиями на страницах Moodle",
+  "type": "module",
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc --noEmit",
+    "validate": "node scripts/validate-dist.mjs",
+    "build": "npm run typecheck && npm run clean && npm run build:popup && npm run build:extractor && npm run build:highlighter && npm run build:autofill && npm run validate",
+    "build:popup": "vite build",
+    "build:extractor": "vite build --config vite.extractor.config.ts",
+    "build:highlighter": "vite build --config vite.highlighter.config.ts",
+    "build:autofill": "vite build --config vite.autofill.config.ts",
+    "package": "npm run build && node scripts/package.mjs",
+    "watch": "node scripts/watch.mjs",
+    "watch:popup": "vite build --watch",
+    "watch:extractor": "vite build --watch --config vite.extractor.config.ts",
+    "watch:highlighter": "vite build --watch --config vite.highlighter.config.ts",
+    "watch:autofill": "vite build --watch --config vite.autofill.config.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
