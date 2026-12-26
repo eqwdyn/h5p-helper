@@ -1,11 +1,13 @@
 import type {
   BlanksQuestion,
+  FlashcardsQuestion,
   MultiChoiceQuestion,
   ParsedQuestion,
   TrueFalseQuestion,
 } from "../shared/h5p";
 import {
   findBlanksItem,
+  findFlashcardAnswer,
   findMultiChoiceItem,
   normalizeText,
 } from "./highlight-h5p";
@@ -221,6 +223,43 @@ function fillBlanks(doc: Document, items: BlanksQuestion[]): number {
   return filled;
 }
 
+function fillFlashcards(doc: Document, items: FlashcardsQuestion[]): number {
+  const cards = items.flatMap((item) => item.cards);
+  if (cards.length === 0) {
+    return 0;
+  }
+
+  let filled = 0;
+  const used = new Set<number>();
+  const nodes = Array.from(doc.querySelectorAll<HTMLElement>(".h5p-flashcards .h5p-card"));
+  const cardNodes =
+    nodes.length > 0 ? nodes : Array.from(doc.querySelectorAll<HTMLElement>(".h5p-card"));
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+  for (const node of cardNodes) {
+    const input = node.querySelector<HTMLInputElement>("input.h5p-textinput");
+    if (!input) {
+      continue;
+    }
+
+    const card = findFlashcardAnswer(node, cards, used);
+    if (!card) {
+      continue;
+    }
+
+    if (valueSetter) {
+      valueSetter.call(input, card.answer);
+    } else {
+      input.value = card.answer;
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    filled++;
+  }
+
+  return filled;
+}
+
 function fillDragTextInstance(instance: H5PInstanceLike): number {
   const drop = instance.drop;
   if (typeof drop !== "function") {
@@ -295,11 +334,15 @@ export function autofillH5P(doc: Document, win: Window, items: ParsedQuestion[])
   const trueFalseItems = items.filter(
     (item): item is TrueFalseQuestion => item.type === "TrueFalse",
   );
+  const flashcardsItems = items.filter(
+    (item): item is FlashcardsQuestion => item.type === "Flashcards",
+  );
 
   let count = 0;
   count += fillMultiChoice(doc, multiChoiceItems);
   count += fillTrueFalse(doc, trueFalseItems);
   count += fillBlanks(doc, blanksItems);
+  count += fillFlashcards(doc, flashcardsItems);
 
   const dragTextInstances = collectInstances(win).filter(
     (instance) =>

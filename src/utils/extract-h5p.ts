@@ -1,5 +1,6 @@
 import type {
   ExtractionData,
+  Flashcard,
   H5PAnswer,
   H5PContentEntry,
   H5PIntegration,
@@ -106,6 +107,26 @@ function parseContent(
     const message = error instanceof Error ? error.message : String(error);
     errors.push(`Ошибка JSON в контенте «${id}»: ${message}`);
     return;
+  }
+
+  // У H5P.Flashcards jsonContent — это сразу объект параметров с cards,
+  // без обёртки { library, params }, а библиотека указана в записи контента.
+  const entryLibrary = typeof content?.library === "string" ? content.library : "";
+  if (entryLibrary.startsWith("H5P.Flashcards") && isRecord(data)) {
+    const cards: Flashcard[] = Array.isArray(data.cards)
+      ? data.cards
+          .filter(isRecord)
+          .map((card) => ({
+            text: decodeText(readString(card.text)),
+            answer: decodeText(readString(card.answer)),
+          }))
+          .filter((card) => card.text.length > 0 && card.answer.length > 0)
+      : [];
+
+    if (cards.length > 0) {
+      items.push({ type: "Flashcards", cards });
+      return;
+    }
   }
 
   walkH5P(data, items);

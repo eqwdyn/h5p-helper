@@ -41,11 +41,22 @@ export interface TrueFalseQuestion {
   correct: boolean;
 }
 
+export interface Flashcard {
+  text: string;
+  answer: string;
+}
+
+export interface FlashcardsQuestion {
+  type: "Flashcards";
+  cards: Flashcard[];
+}
+
 export type ParsedQuestion =
   | MultiChoiceQuestion
   | DragTextQuestion
   | BlanksQuestion
-  | TrueFalseQuestion;
+  | TrueFalseQuestion
+  | FlashcardsQuestion;
 
 export interface ExtractionData {
   items: ParsedQuestion[];

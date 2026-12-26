@@ -20,7 +20,8 @@
   - MultiChoice;
   - DragText;
   - Blanks;
-  - True / False.
+  - True / False;
+  - Flashcards.
 - Работает с H5P-контентом во вложенных iframe, в том числе внутри `H5P.QuestionSet`.
 - Вся обработка выполняется локально в браузере: расширение не собирает и не отправляет данные.
 

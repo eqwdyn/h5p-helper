@@ -1,6 +1,8 @@
 import type {
   BlanksQuestion,
   DragTextQuestion,
+  Flashcard,
+  FlashcardsQuestion,
   MultiChoiceQuestion,
   ParsedQuestion,
   TrueFalseQuestion,
@@ -29,7 +31,8 @@ const HIGHLIGHT_CSS = `
 .h5p-drag-dropzone-container.${HIGHLIGHT_CLASS} {
   background-color: rgba(22, 163, 74, 0.16) !important;
 }
-.h5p-text-input.${HIGHLIGHT_CLASS} {
+.h5p-text-input.${HIGHLIGHT_CLASS},
+.h5p-textinput.${HIGHLIGHT_CLASS} {
   background-color: rgba(22, 163, 74, 0.16) !important;
   border-color: #16a34a !important;
 }
@@ -381,6 +384,76 @@ function highlightBlanks(doc: Document, items: BlanksQuestion[]): number {
   return count;
 }
 
+function flattenFlashcards(items: FlashcardsQuestion[]): Flashcard[] {
+  return items.flatMap((item) => item.cards);
+}
+
+/** Находит данные flashcard-карточки по её тексту в DOM. */
+export function findFlashcardAnswer(
+  node: HTMLElement,
+  cards: Flashcard[],
+  used: Set<number>,
+): Flashcard | undefined {
+  const clueText = normalizeText(node.querySelector(".h5p-imagetext")?.textContent ?? "");
+
+  let matchedIndex = -1;
+  if (clueText.length > 0) {
+    matchedIndex = cards.findIndex((card, index) => {
+      if (used.has(index)) {
+        return false;
+      }
+      const text = normalizeText(card.text);
+      return text.length > 0 && (text === clueText || clueText.includes(text) || text.includes(clueText));
+    });
+  }
+
+  if (matchedIndex < 0) {
+    matchedIndex = cards.findIndex((_, index) => !used.has(index));
+  }
+  if (matchedIndex < 0) {
+    return undefined;
+  }
+
+  used.add(matchedIndex);
+  return cards[matchedIndex];
+}
+
+function highlightFlashcards(doc: Document, items: FlashcardsQuestion[]): number {
+  const cards = flattenFlashcards(items);
+  if (cards.length === 0) {
+    return 0;
+  }
+
+  let count = 0;
+  const used = new Set<number>();
+  const nodes = Array.from(doc.querySelectorAll<HTMLElement>(".h5p-flashcards .h5p-card"));
+  const cardNodes =
+    nodes.length > 0 ? nodes : Array.from(doc.querySelectorAll<HTMLElement>(".h5p-card"));
+
+  for (const node of cardNodes) {
+    const input = node.querySelector<HTMLInputElement>("input.h5p-textinput");
+    if (!input) {
+      continue;
+    }
+
+    const card = findFlashcardAnswer(node, cards, used);
+    if (!card) {
+      continue;
+    }
+
+    input.classList.add(HIGHLIGHT_CLASS);
+    input.title = `Правильный ответ: ${card.answer}`;
+
+    const hint = createHint(doc, card.answer);
+    const host =
+      input.closest(".h5p-answer") ?? input.closest(".h5p-input") ?? input;
+    host.insertAdjacentElement("afterend", hint);
+    count++;
+  }
+
+  return count;
+}
+
 /** Подсвечивает правильные ответы в DOM H5P. Возвращает число подсвеченных элементов. */
 export function highlightH5P(doc: Document, items: ParsedQuestion[]): number {
   ensureStyle(doc);
@@ -396,11 +469,15 @@ export function highlightH5P(doc: Document, items: ParsedQuestion[]): number {
   const trueFalseItems = items.filter(
     (item): item is TrueFalseQuestion => item.type === "TrueFalse",
   );
+  const flashcardsItems = items.filter(
+    (item): item is FlashcardsQuestion => item.type === "Flashcards",
+  );
 
   let count = 0;
   count += highlightMultiChoice(doc, multiChoiceItems);
   count += highlightDragText(doc, dragTextItems);
   count += highlightBlanks(doc, blanksItems);
   count += highlightTrueFalse(doc, trueFalseItems);
+  count += highlightFlashcards(doc, flashcardsItems);
   return count;
 }
