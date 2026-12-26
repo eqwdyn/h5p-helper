@@ -1,5 +1,7 @@
 import type {
   BlanksQuestion,
+  CrosswordQuestion,
+  DragQuestionQuestion,
   FlashcardsQuestion,
   MultiChoiceQuestion,
   ParsedQuestion,
@@ -7,8 +9,10 @@ import type {
 } from "../shared/h5p";
 import {
   findBlanksItem,
+  findCrosswordClue,
   findFlashcardAnswer,
   findMultiChoiceItem,
+  matchDragQuestionElements,
   normalizeText,
 } from "./highlight-h5p";
 
@@ -24,8 +28,36 @@ interface H5PDroppable {
   containedDraggable?: H5PDraggable | null;
 }
 
+interface H5PCrosswordWord {
+  clueId?: number;
+  orientation?: string;
+  answer?: string;
+}
+
+interface H5PCrosswordInputField {
+  clueId?: number;
+  orientation?: string;
+  inputField?: HTMLInputElement;
+}
+
+interface H5PCrosswordContent {
+  crosswordLayout?: { result?: H5PCrosswordWord[] };
+  handleFieldInput?: (input: {
+    clueId?: number;
+    orientation?: string;
+    cursorPosition?: number;
+    text?: string;
+    readOffset?: number;
+  }) => void;
+  inputarea?: {
+    inputFields?: H5PCrosswordInputField[];
+    setInputFieldValue?: (input: HTMLInputElement, value: string) => void;
+  };
+}
+
 interface H5PInstanceLike {
   libraryInfo?: { machineName?: string };
+  content?: H5PCrosswordContent;
   draggables?: H5PDraggable[];
   droppables?: H5PDroppable[];
   drop?: (draggable: H5PDraggable, droppable: H5PDroppable) => void;
@@ -260,6 +292,184 @@ function fillFlashcards(doc: Document, items: FlashcardsQuestion[]): number {
   return filled;
 }
 
+function fillCrosswordInstance(instance: H5PInstanceLike): number {
+  const content = instance.content;
+  const layout = content?.crosswordLayout?.result;
+  const handleFieldInput = content?.handleFieldInput;
+  if (!content || !Array.isArray(layout) || typeof handleFieldInput !== "function") {
+    return 0;
+  }
+
+  let filled = 0;
+  for (const word of layout) {
+    if (
+      !word ||
+      typeof word.clueId !== "number" ||
+      typeof word.orientation !== "string" ||
+      word.orientation === "none" ||
+      typeof word.answer !== "string" ||
+      word.answer.length === 0
+    ) {
+      continue;
+    }
+
+    const text = word.answer.toUpperCase();
+    try {
+      // Штатный обработчик H5P.Crossword: заполняет клетки сетки и синхронизирует пересечения.
+      handleFieldInput.call(content, {
+        clueId: word.clueId,
+        orientation: word.orientation,
+        cursorPosition: text.length - 1,
+        text,
+        readOffset: -1,
+      });
+      filled++;
+    } catch {
+      // Пропускаем слово, если H5P не принял ввод.
+    }
+  }
+
+  const inputarea = content.inputarea;
+  if (filled > 0 && inputarea && Array.isArray(inputarea.inputFields)) {
+    const setValue = inputarea.setInputFieldValue;
+    for (const field of inputarea.inputFields) {
+      if (
+        !field ||
+        !field.inputField ||
+        typeof field.clueId !== "number" ||
+        typeof field.orientation !== "string"
+      ) {
+        continue;
+      }
+      const word = layout.find(
+        (candidate) =>
+          candidate &&
+          candidate.clueId === field.clueId &&
+          candidate.orientation === field.orientation,
+      );
+      if (!word || typeof word.answer !== "string" || word.answer.length === 0) {
+        continue;
+      }
+      try {
+        if (typeof setValue === "function") {
+          setValue.call(inputarea, field.inputField, word.answer);
+        } else {
+          field.inputField.value = word.answer.toUpperCase();
+        }
+      } catch {
+        // Поле подсказки можно заполнить и без внутреннего метода H5P.
+      }
+    }
+  }
+
+  return filled;
+}
+
+function fillCrosswordFallback(doc: Document, items: CrosswordQuestion[]): number {
+  const clues = items.flatMap((item) => item.clues);
+  if (clues.length === 0) {
+    return 0;
+  }
+
+  let filled = 0;
+  const used = new Set<number>();
+  const inputs = Array.from(
+    doc.querySelectorAll<HTMLInputElement>(
+      "input.h5p-crossword-input-fields-group-input",
+    ),
+  );
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+  for (const input of inputs) {
+    const clue = findCrosswordClue(input, clues, used);
+    if (!clue) {
+      continue;
+    }
+
+    const value = clue.answer.toUpperCase();
+    if (valueSetter) {
+      valueSetter.call(input, value);
+    } else {
+      input.value = value;
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    filled++;
+  }
+
+  return filled;
+}
+
+function centerOf(element: Element): { x: number; y: number } {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+function dispatchMouseEvent(
+  target: EventTarget,
+  type: string,
+  point: { x: number; y: number },
+  buttons: number,
+): void {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    detail: 0,
+    screenX: point.x,
+    screenY: point.y,
+    clientX: point.x,
+    clientY: point.y,
+    button: 0,
+    buttons,
+  });
+
+  try {
+    Object.defineProperty(event, "pageX", { value: point.x });
+    Object.defineProperty(event, "pageY", { value: point.y });
+    Object.defineProperty(event, "which", { value: 1 });
+  } catch {
+    // В некоторых движках поля MouseEvent нельзя переопределить.
+  }
+
+  target.dispatchEvent(event);
+}
+
+function simulateDragAndDrop(
+  win: Window,
+  draggable: HTMLElement,
+  dropZone: HTMLElement,
+): void {
+  const doc = win.document;
+  const dropTarget =
+    dropZone.querySelector<HTMLElement>(".h5p-inner") ?? dropZone;
+  const start = centerOf(draggable);
+  const end = centerOf(dropTarget);
+
+  dispatchMouseEvent(draggable, "mousedown", start, 1);
+  dispatchMouseEvent(doc, "mousemove", { x: start.x + 3, y: start.y + 3 }, 1);
+  dispatchMouseEvent(doc, "mousemove", end, 1);
+  dispatchMouseEvent(dropTarget, "mouseup", end, 0);
+}
+
+function fillDragQuestion(
+  doc: Document,
+  win: Window,
+  items: DragQuestionQuestion[],
+): number {
+  const pairs = items.flatMap((item) => item.pairs);
+  if (pairs.length === 0) {
+    return 0;
+  }
+
+  let filled = 0;
+  for (const match of matchDragQuestionElements(doc, pairs)) {
+    simulateDragAndDrop(win, match.draggable, match.dropZone);
+    filled++;
+  }
+
+  return filled;
+}
+
 function fillDragTextInstance(instance: H5PInstanceLike): number {
   const drop = instance.drop;
   if (typeof drop !== "function") {
@@ -337,12 +547,31 @@ export function autofillH5P(doc: Document, win: Window, items: ParsedQuestion[])
   const flashcardsItems = items.filter(
     (item): item is FlashcardsQuestion => item.type === "Flashcards",
   );
+  const crosswordItems = items.filter(
+    (item): item is CrosswordQuestion => item.type === "Crossword",
+  );
+  const dragQuestionItems = items.filter(
+    (item): item is DragQuestionQuestion => item.type === "DragQuestion",
+  );
 
   let count = 0;
   count += fillMultiChoice(doc, multiChoiceItems);
   count += fillTrueFalse(doc, trueFalseItems);
   count += fillBlanks(doc, blanksItems);
   count += fillFlashcards(doc, flashcardsItems);
+  count += fillDragQuestion(doc, win, dragQuestionItems);
+
+  const crosswordInstances = collectInstances(win).filter(
+    (instance) => instance.libraryInfo?.machineName === "H5P.Crossword",
+  );
+  let crosswordFilled = 0;
+  for (const instance of crosswordInstances) {
+    crosswordFilled += fillCrosswordInstance(instance);
+  }
+  if (crosswordFilled === 0 && crosswordItems.length > 0) {
+    crosswordFilled += fillCrosswordFallback(doc, crosswordItems);
+  }
+  count += crosswordFilled;
 
   const dragTextInstances = collectInstances(win).filter(
     (instance) =>

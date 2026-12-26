@@ -1,5 +1,9 @@
 import type {
   BlanksQuestion,
+  CrosswordClue,
+  CrosswordQuestion,
+  DragQuestionPair,
+  DragQuestionQuestion,
   DragTextQuestion,
   Flashcard,
   FlashcardsQuestion,
@@ -35,6 +39,22 @@ const HIGHLIGHT_CSS = `
 .h5p-textinput.${HIGHLIGHT_CLASS} {
   background-color: rgba(22, 163, 74, 0.16) !important;
   border-color: #16a34a !important;
+}
+.h5p-draggable.${HIGHLIGHT_CLASS} {
+  overflow: visible !important;
+}
+.h5p-draggable .${HINT_CLASS},
+.h5p-dropzone > .${HINT_CLASS} {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: 4px !important;
+  transform: translateX(-50%) !important;
+  z-index: 10 !important;
+  max-width: calc(100% - 8px) !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  text-align: center !important;
+  pointer-events: none !important;
 }
 .${HINT_CLASS} {
   display: inline-block !important;
@@ -170,6 +190,12 @@ function highlightMultiChoice(doc: Document, items: MultiChoiceQuestion[]): numb
   return count;
 }
 
+function getElementTextWithoutHiddenRead(node: HTMLElement): string {
+  const clone = node.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll(".h5p-hidden-read").forEach((hidden) => hidden.remove());
+  return normalizeText(clone.textContent ?? "");
+}
+
 function findDragTextItem(
   node: HTMLElement,
   items: DragTextQuestion[],
@@ -177,7 +203,7 @@ function findDragTextItem(
 ): DragTextQuestion | undefined {
   const draggableTexts = new Set(
     Array.from(node.querySelectorAll<HTMLElement>(".h5p-drag-draggable, .ui-draggable"))
-      .map((element) => normalizeText(element.textContent ?? ""))
+      .map((element) => getElementTextWithoutHiddenRead(element))
       .filter(Boolean),
   );
 
@@ -248,7 +274,7 @@ function highlightDragText(doc: Document, items: DragTextQuestion[]): number {
       ),
     );
     for (const draggable of draggables) {
-      if (correctTexts.has(normalizeText(draggable.textContent ?? ""))) {
+      if (correctTexts.has(getElementTextWithoutHiddenRead(draggable))) {
         draggable.classList.add(HIGHLIGHT_CLASS);
         count++;
       }
@@ -454,6 +480,237 @@ function highlightFlashcards(doc: Document, items: FlashcardsQuestion[]): number
   return count;
 }
 
+function flattenCrosswordClues(items: CrosswordQuestion[]): CrosswordClue[] {
+  return items.flatMap((item) => item.clues);
+}
+
+/** Находит данные подсказки кроссворда по её тексту в DOM. */
+export function findCrosswordClue(
+  node: HTMLElement,
+  clues: CrosswordClue[],
+  used: Set<number>,
+): CrosswordClue | undefined {
+  const wrapper =
+    node.closest(".h5p-crossword-input-fields-group-wrapper") ?? node;
+  const clueText = normalizeText(
+    wrapper.querySelector(".h5p-crossword-input-fields-group-clue")?.textContent ??
+      node.getAttribute("aria-label") ??
+      "",
+  );
+
+  let matchedIndex = -1;
+  if (clueText.length > 0) {
+    matchedIndex = clues.findIndex((clue, index) => {
+      if (used.has(index)) {
+        return false;
+      }
+      const text = normalizeText(clue.clue);
+      return (
+        text.length > 0 &&
+        (text === clueText || clueText.includes(text) || text.includes(clueText))
+      );
+    });
+  }
+
+  if (matchedIndex < 0) {
+    matchedIndex = clues.findIndex((_, index) => !used.has(index));
+  }
+  if (matchedIndex < 0) {
+    return undefined;
+  }
+
+  used.add(matchedIndex);
+  return clues[matchedIndex];
+}
+
+function highlightCrossword(doc: Document, items: CrosswordQuestion[]): number {
+  const clues = flattenCrosswordClues(items);
+  if (clues.length === 0) {
+    return 0;
+  }
+
+  let count = 0;
+  const used = new Set<number>();
+  const inputs = Array.from(
+    doc.querySelectorAll<HTMLInputElement>(
+      "input.h5p-crossword-input-fields-group-input",
+    ),
+  );
+
+  for (const input of inputs) {
+    const clue = findCrosswordClue(input, clues, used);
+    if (!clue) {
+      continue;
+    }
+
+    input.classList.add(HIGHLIGHT_CLASS);
+    input.title = `Правильный ответ: ${clue.answer}`;
+
+    const hint = createHint(doc, clue.answer);
+    const host =
+      input.closest(".h5p-crossword-input-fields-group-wrapper") ?? input;
+    host.insertAdjacentElement("afterend", hint);
+    count++;
+  }
+
+  return count;
+}
+
+function getDragQuestionDraggableLabel(node: HTMLElement): string {
+  const image = node.querySelector<HTMLImageElement>("img");
+  const imageLabel = normalizeText(
+    image?.alt || node.getAttribute("aria-label") || "",
+  );
+  if (imageLabel.length > 0) {
+    return imageLabel;
+  }
+
+  const clone = node.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll(".h5p-hidden-read, .moodle-answers-hint")
+    .forEach((extra) => extra.remove());
+  const textLabel = normalizeText(clone.textContent ?? "");
+  if (textLabel.length > 0) {
+    return textLabel;
+  }
+
+  return normalizeText(node.getAttribute("title") ?? "");
+}
+
+function getDragQuestionDropZoneLabel(node: HTMLElement): string {
+  return normalizeText(
+    node.querySelector(".h5p-label")?.textContent ??
+      node.getAttribute("title") ??
+      node.getAttribute("aria-label") ??
+      "",
+  );
+}
+
+export interface DragQuestionMatch {
+  draggable: HTMLElement;
+  dropZone: HTMLElement;
+  pair: DragQuestionPair;
+}
+
+/** Сопоставляет пары DragQuestion с DOM-карточками и зонами сброса. */
+export function matchDragQuestionElements(
+  doc: Document,
+  pairs: DragQuestionPair[],
+): DragQuestionMatch[] {
+  const draggables = Array.from(doc.querySelectorAll<HTMLElement>(".h5p-draggable"));
+  const dropZones = Array.from(doc.querySelectorAll<HTMLElement>(".h5p-dropzone"));
+  const usedDraggables = new Set<HTMLElement>();
+  const usedDropZones = new Set<HTMLElement>();
+  const dropZoneByLabel = new Map<string, HTMLElement>();
+  const matches: DragQuestionMatch[] = [];
+
+  const findElement = (
+    nodes: HTMLElement[],
+    used: Set<HTMLElement>,
+    wantedLabel: string,
+    getLabel: (node: HTMLElement) => string,
+  ): HTMLElement | undefined => {
+    if (wantedLabel.length > 0) {
+      const exact = nodes.find(
+        (node) => !used.has(node) && getLabel(node) === wantedLabel,
+      );
+      if (exact) {
+        return exact;
+      }
+
+      const partial = nodes.find((node) => {
+        if (used.has(node)) {
+          return false;
+        }
+        const label = getLabel(node);
+        return (
+          label.length > 0 &&
+          (label.includes(wantedLabel) || wantedLabel.includes(label))
+        );
+      });
+      if (partial) {
+        return partial;
+      }
+    }
+
+    return nodes.find((node) => !used.has(node));
+  };
+
+  for (const pair of pairs) {
+    const dropZoneLabel = normalizeText(pair.dropZone);
+    let dropZone =
+      dropZoneLabel.length > 0 ? dropZoneByLabel.get(dropZoneLabel) : undefined;
+
+    if (!dropZone) {
+      dropZone = findElement(
+        dropZones,
+        usedDropZones,
+        dropZoneLabel,
+        getDragQuestionDropZoneLabel,
+      );
+      if (!dropZone) {
+        continue;
+      }
+
+      usedDropZones.add(dropZone);
+      if (dropZoneLabel.length > 0) {
+        dropZoneByLabel.set(dropZoneLabel, dropZone);
+      }
+    }
+
+    const draggable = findElement(
+      draggables,
+      usedDraggables,
+      normalizeText(pair.draggable),
+      getDragQuestionDraggableLabel,
+    );
+    if (!draggable) {
+      continue;
+    }
+
+    usedDraggables.add(draggable);
+    matches.push({ draggable, dropZone, pair });
+  }
+
+  return matches;
+}
+
+function highlightDragQuestion(doc: Document, items: DragQuestionQuestion[]): number {
+  const pairs = items.flatMap((item) => item.pairs);
+  if (pairs.length === 0) {
+    return 0;
+  }
+
+  const matches = matchDragQuestionElements(doc, pairs);
+  const dropZoneCounts = new Map<HTMLElement, number>();
+  for (const match of matches) {
+    dropZoneCounts.set(match.dropZone, (dropZoneCounts.get(match.dropZone) ?? 0) + 1);
+  }
+
+  let count = 0;
+  for (const match of matches) {
+    match.dropZone.classList.add(HIGHLIGHT_CLASS);
+    match.draggable.classList.add(HIGHLIGHT_CLASS);
+    match.draggable.title = `Правильный ответ: ${match.pair.dropZone}`;
+
+    if (match.draggable.querySelector("img")) {
+      // Карточка с картинкой: подпись-подсказка должна быть на ней.
+      match.draggable.append(createHint(doc, match.pair.draggable));
+    } else if ((dropZoneCounts.get(match.dropZone) ?? 0) > 1) {
+      // Зона принимает несколько карточек: на каждой карточке пишем категорию.
+      match.draggable.append(createHint(doc, match.pair.dropZone));
+    } else {
+      // Текстовая карточка и отдельная зона: подсказка ставится на цель.
+      const hint = createHint(doc, match.pair.draggable);
+      const labelHost = match.dropZone.querySelector(".h5p-label");
+      (labelHost ?? match.dropZone).append(hint);
+    }
+    count++;
+  }
+
+  return count;
+}
+
 /** Подсвечивает правильные ответы в DOM H5P. Возвращает число подсвеченных элементов. */
 export function highlightH5P(doc: Document, items: ParsedQuestion[]): number {
   ensureStyle(doc);
@@ -472,6 +729,12 @@ export function highlightH5P(doc: Document, items: ParsedQuestion[]): number {
   const flashcardsItems = items.filter(
     (item): item is FlashcardsQuestion => item.type === "Flashcards",
   );
+  const crosswordItems = items.filter(
+    (item): item is CrosswordQuestion => item.type === "Crossword",
+  );
+  const dragQuestionItems = items.filter(
+    (item): item is DragQuestionQuestion => item.type === "DragQuestion",
+  );
 
   let count = 0;
   count += highlightMultiChoice(doc, multiChoiceItems);
@@ -479,5 +742,7 @@ export function highlightH5P(doc: Document, items: ParsedQuestion[]): number {
   count += highlightBlanks(doc, blanksItems);
   count += highlightTrueFalse(doc, trueFalseItems);
   count += highlightFlashcards(doc, flashcardsItems);
+  count += highlightCrossword(doc, crosswordItems);
+  count += highlightDragQuestion(doc, dragQuestionItems);
   return count;
 }

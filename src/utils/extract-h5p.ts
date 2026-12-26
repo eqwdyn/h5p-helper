@@ -1,4 +1,6 @@
 import type {
+  CrosswordClue,
+  DragQuestionPair,
   ExtractionData,
   Flashcard,
   H5PAnswer,
@@ -89,6 +91,18 @@ export function walkH5P(node: unknown, out: ParsedQuestion[] = []): ParsedQuesti
   return out;
 }
 
+function readDragQuestionElementLabel(value: unknown): string {
+  if (!isRecord(value) || !isRecord(value.type)) {
+    return "";
+  }
+  const params = isRecord(value.type.params) ? value.type.params : {};
+  const candidates = [params.alt, params.title, params.text]
+    .map((candidate) => decodeText(readString(candidate)))
+    .filter((text) => text.length > 0);
+
+  return candidates[0] ?? "";
+}
+
 function parseContent(
   id: string,
   content: H5PContentEntry | undefined,
@@ -129,7 +143,67 @@ function parseContent(
     }
   }
 
+  // У H5P.Crossword jsonContent — тоже сразу параметры с words, без обёртки.
+  if (entryLibrary.startsWith("H5P.Crossword") && isRecord(data)) {
+    const clues: CrosswordClue[] = Array.isArray(data.words)
+      ? data.words
+          .filter(isRecord)
+          .map((word) => ({
+            clue: decodeText(readString(word.clue)),
+            answer: decodeText(readString(word.answer)),
+          }))
+          .filter((item) => item.clue.length > 0 && item.answer.length > 0)
+      : [];
+
+    if (clues.length > 0) {
+      items.push({ type: "Crossword", clues });
+      return;
+    }
+  }
+
+  // H5P.DragQuestion хранит параметры так же на верхнем уровне (question.task).
+  if (entryLibrary.startsWith("H5P.DragQuestion") && isRecord(data)) {
+    const question = isRecord(data.question) ? data.question : {};
+    const task = isRecord(question.task) ? question.task : {};
+    const elements = Array.isArray(task.elements) ? task.elements : [];
+    const dropZones = Array.isArray(task.dropZones) ? task.dropZones : [];
+    const pairs: DragQuestionPair[] = [];
+
+    for (const zone of dropZones) {
+      if (!isRecord(zone)) {
+        continue;
+      }
+
+      const dropZoneLabel = decodeText(readString(zone.label));
+      const correctElements = Array.isArray(zone.correctElements) ? zone.correctElements : [];
+
+      for (const elementId of correctElements) {
+        const index = typeof elementId === "number" ? elementId : Number(elementId);
+        if (!Number.isInteger(index) || index < 0 || index >= elements.length) {
+          continue;
+        }
+
+        const draggableLabel = readDragQuestionElementLabel(elements[index]);
+        if (dropZoneLabel.length > 0 && draggableLabel.length > 0) {
+          pairs.push({ draggable: draggableLabel, dropZone: dropZoneLabel });
+        }
+      }
+    }
+
+    if (pairs.length > 0) {
+      items.push({ type: "DragQuestion", pairs });
+      return;
+    }
+  }
+
+  const itemsBeforeWalk = items.length;
   walkH5P(data, items);
+
+  // У одиночных H5P-заданий (например, H5P.DragText 1.10) jsonContent — сразу
+  // параметры, а библиотека указана в записи H5PIntegration.contents.
+  if (items.length === itemsBeforeWalk && entryLibrary.length > 0) {
+    walkH5P({ library: entryLibrary, params: data }, items);
+  }
 }
 
 /** Разбирает все записи `H5PIntegration.contents`. */

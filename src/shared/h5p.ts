@@ -51,12 +51,34 @@ export interface FlashcardsQuestion {
   cards: Flashcard[];
 }
 
+export interface CrosswordClue {
+  clue: string;
+  answer: string;
+}
+
+export interface CrosswordQuestion {
+  type: "Crossword";
+  clues: CrosswordClue[];
+}
+
+export interface DragQuestionPair {
+  draggable: string;
+  dropZone: string;
+}
+
+export interface DragQuestionQuestion {
+  type: "DragQuestion";
+  pairs: DragQuestionPair[];
+}
+
 export type ParsedQuestion =
   | MultiChoiceQuestion
   | DragTextQuestion
   | BlanksQuestion
   | TrueFalseQuestion
-  | FlashcardsQuestion;
+  | FlashcardsQuestion
+  | CrosswordQuestion
+  | DragQuestionQuestion;
 
 export interface ExtractionData {
   items: ParsedQuestion[];

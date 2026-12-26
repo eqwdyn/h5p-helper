@@ -1,7 +1,7 @@
 import type { DragTextPair } from "../shared/h5p";
 import { decodeText, readString, splitNonEmptyLines } from "./text";
 
-const NUMBER_PREFIX_RE = /^\s*\d+\s*[.)]\s*/;
+const NUMBER_PREFIX_RE = /^\s*\d+\s*[.)]?\s*/;
 const WORD_RE = /\*([^*]+)\*/g;
 
 /**
